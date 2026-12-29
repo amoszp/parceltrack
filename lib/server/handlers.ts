@@ -8,7 +8,8 @@ import {
 } from './accounts.ts';
 import { OpError, getStore } from './store.ts';
 import { validateTracking } from '../utils/validation.ts';
-import { lookupTracking } from '../tracking/api.ts';
+import { lookupTracking, mapSeventeenTrack } from '../tracking/api.ts';
+import { STATUS_PROGRESS } from '../utils/status.ts';
 
 const MAX_BODY = 1_000_000;
 
@@ -176,4 +177,64 @@ export const trackHandler = (req: Request) =>
       console.error('[track]', err);
       return error(502, 'Failed to look up tracking number');
     }
+  });
+
+// ---------- tracking webhook ----------
+
+/** 17TRACK pushes don't send our own content-type; read the body regardless. */
+async function readPushJson(req: Request): Promise<any> {
+  const text = await req.text();
+  if (text.length > MAX_BODY) throw new HttpError(413, 'body too large');
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new HttpError(400, 'invalid JSON');
+  }
+}
+
+/**
+ * Receives 17TRACK's push notification for a registered number (configured as
+ * the webhook URL in 17TRACK's own dashboard, with `?key=TRACKING_WEBHOOK_SECRET`
+ * appended so only a request carrying that secret is accepted) and updates the
+ * matching order's status server-side. No session: the order is found by
+ * tracking number across every user. Always answers 200 once the body parses,
+ * so 17TRACK doesn't keep retrying a push that simply didn't match anything.
+ */
+export const seventeenWebhookHandler = (req: Request) =>
+  handle(async () => {
+    const secret = process.env.TRACKING_WEBHOOK_SECRET;
+    if (!secret || new URL(req.url).searchParams.get('key') !== secret) return error(404, 'not found');
+
+    const body = await readPushJson(req);
+    const data = body?.data;
+    const number = typeof data?.number === 'string' ? data.number : '';
+    if (!number) return json({ ok: true });
+
+    // "Tracking stopped" pushes carry no status, and NotFound means the carrier
+    // has nothing yet. Neither may overwrite the status the order already has.
+    const pushed = data?.track_info?.latest_status?.status;
+    if (typeof pushed !== 'string' || !pushed || pushed === 'NotFound') return json({ ok: true });
+
+    const result = mapSeventeenTrack(number, data);
+    if (!result.status) return json({ ok: true });
+
+    const store = getStore();
+    const found = store.findByTrackingNumber(number);
+    if (!found) return json({ ok: true });
+    const { userId, order } = found;
+    const etaChanged = !!result.estimatedDeliveryDate && result.estimatedDeliveryDate !== order.estimatedDeliveryDate;
+    if (order.status === result.status && !etaChanged) return json({ ok: true });
+    const now = new Date().toISOString();
+    store.put(userId, {
+      ...order,
+      status: result.status,
+      progress: STATUS_PROGRESS[result.status],
+      estimatedDeliveryDate: result.estimatedDeliveryDate ?? order.estimatedDeliveryDate,
+      lastUpdate: result.lastUpdate ?? now,
+      deliveredAt: result.status === 'delivered' ? now : order.deliveredAt,
+      statusHistory: result.events.length
+        ? result.events.map((e) => ({ ...e, status: result.status }))
+        : order.statusHistory,
+    });
+    return json({ ok: true });
   });

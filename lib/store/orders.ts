@@ -92,8 +92,24 @@ export const useOrdersStore = create<OrdersState>()((set, get) => {
   let queue: Promise<unknown> = Promise.resolve();
   let pending = 0;
 
-  const applyServer = (orders: Order[]) =>
+  // Flags a status that changed on the server since the last time we saw this
+  // order (e.g. a live-tracking push while the app was in the background) so
+  // it can surface as a toast, the same way a local status change already does.
+  const applyServer = (orders: Order[]) => {
+    const previous = get().orders;
+    const changed = previous.length
+      ? orders.filter((o) => {
+          const before = previous.find((p) => p.id === o.id);
+          return !!before && before.status !== o.status;
+        })
+      : [];
     set((s) => ({ orders, platforms: withPlatforms(s.platforms, orders) }));
+    if (changed.length === 1) {
+      get().showToast(`${changed[0].name}: ${STATUS_CONFIG[changed[0].status].label}`);
+    } else if (changed.length > 1) {
+      get().showToast(`${changed.length} packages updated`);
+    }
+  };
 
   const signedOut = () => set({ session: { phase: 'login' }, orders: [] });
 

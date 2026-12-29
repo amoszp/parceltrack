@@ -1,4 +1,4 @@
-import { OrderStatus } from '@/types';
+import type { OrderStatus } from '@/types';
 
 // ─── Brand Palette (v3, taken from the app icon) ───────────────────────────
 export const BRAND = {

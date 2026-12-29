@@ -116,6 +116,17 @@ test('store: put, update, list per user, remove', () => {
   s.close();
 });
 
+test('store: findByTrackingNumber finds across every user, normalised', () => {
+  const s = new Store(':memory:');
+  s.put(1, order('a'));
+  s.put(2, order('b'));
+  const found = s.findByTrackingNumber(order('b').trackingNumber.toLowerCase().replace(/-/g, ''));
+  assert.equal(found?.userId, 2);
+  assert.equal(found?.order.id, 'b');
+  assert.equal(s.findByTrackingNumber('NOSUCHNUMBER'), null);
+  s.close();
+});
+
 test('store: import only into an empty account, all or nothing', () => {
   const s = new Store(':memory:');
   assert.throws(() => s.importOrders(1, { orders: [order('a'), { id: 'b' }] }), OpError); // second has no tracking number
@@ -226,6 +237,130 @@ test('logout ends the session and clears the cookie', async () => {
   assert.equal(res.status, 204);
   assert.match(res.headers.get('set-cookie')!, /Max-Age=0/);
   assert.equal((await h.meHandler(jsonReq('GET', undefined, alice))).status, 401);
+});
+
+test('webhook: disabled without a secret, 404 on a wrong secret, 200 no-op on an unknown number', async () => {
+  const h = await handlers();
+  const push = (url: string, body: unknown) =>
+    h.seventeenWebhookHandler(new Request(url, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }));
+
+  assert.equal((await push('http://localhost/api/webhooks/17track', { data: { number: 'X' } })).status, 404);
+
+  process.env.TRACKING_WEBHOOK_SECRET = 'shh';
+  try {
+    assert.equal((await push('http://localhost/api/webhooks/17track?key=wrong', { data: { number: 'X' } })).status, 404);
+    const res = await push('http://localhost/api/webhooks/17track?key=shh', { data: { number: 'NOSUCHNUMBER' } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+  } finally {
+    delete process.env.TRACKING_WEBHOOK_SECRET;
+  }
+});
+
+test('webhook: updates the matching order across every user, only on a real status change', async () => {
+  const h = await handlers();
+  const alice = await signIn('alice', 'pass1');
+  await h.putOrderHandler(jsonReq('PUT', { order: order('w1') }, alice), 'w1');
+
+  process.env.TRACKING_WEBHOOK_SECRET = 'shh';
+  try {
+    const push = (body: unknown) =>
+      h.seventeenWebhookHandler(new Request('http://localhost/api/webhooks/17track?key=shh', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+    const payload = {
+      event: 'TRACKING_UPDATED',
+      data: {
+        number: order('w1').trackingNumber,
+        track_info: {
+          latest_status: { status: 'Delivered' },
+          latest_event: { time_iso: '2026-12-29T10:00:00+01:00' },
+          tracking: {
+            providers: [{
+              provider: { name: 'Correos Spain' },
+              events: [{ time_iso: '2026-12-29T10:00:00+01:00', description: 'Entregado', location: 'Madrid' }],
+            }],
+          },
+        },
+      },
+    };
+
+    assert.equal((await push(payload)).status, 200);
+
+    const list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+    const updated = list.find((o: any) => o.id === 'w1');
+    assert.equal(updated.status, 'delivered');
+    assert.equal(updated.statusHistory[0].description, 'Entregado');
+    assert.equal(updated.statusHistory[0].status, 'delivered');
+    assert.ok(updated.deliveredAt);
+
+    // Same payload again: already delivered, so this is a no-op (still 200, nothing re-written)
+    assert.equal((await push(payload)).status, 200);
+  } finally {
+    delete process.env.TRACKING_WEBHOOK_SECRET;
+  }
+});
+
+test('webhook: an ETA-only revision updates the order even when the status stays the same', async () => {
+  const h = await handlers();
+  const alice = await signIn('alice', 'pass1');
+  await h.putOrderHandler(jsonReq('PUT', { order: order('w2') }, alice), 'w2');
+
+  process.env.TRACKING_WEBHOOK_SECRET = 'shh';
+  try {
+    const push = (eta: string) =>
+      h.seventeenWebhookHandler(new Request('http://localhost/api/webhooks/17track?key=shh', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+          event: 'TRACKING_UPDATED',
+          data: {
+            number: order('w2').trackingNumber,
+            track_info: {
+              latest_status: { status: 'InfoReceived' }, // maps to 'processed', same as the order's starting status
+              time_metrics: { estimated_delivery_date: { from: eta, to: eta } },
+              tracking: { providers: [{ provider: { name: 'Correos Spain' }, events: [] }] },
+            },
+          },
+        }),
+      }));
+
+    assert.equal((await push('2026-12-30T00:00:00+01:00')).status, 200);
+    let list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+    assert.equal(list.find((o: any) => o.id === 'w2').status, 'processed');
+    assert.equal(list.find((o: any) => o.id === 'w2').estimatedDeliveryDate, '2026-12-30');
+
+    // A later push with a revised date updates it again, status still unchanged
+    assert.equal((await push('2027-01-02T00:00:00+01:00')).status, 200);
+    list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+    assert.equal(list.find((o: any) => o.id === 'w2').estimatedDeliveryDate, '2027-01-02');
+  } finally {
+    delete process.env.TRACKING_WEBHOOK_SECRET;
+  }
+});
+
+test('webhook: a push without a real status never changes the order', async () => {
+  const h = await handlers();
+  const alice = await signIn('alice', 'pass1');
+  await h.putOrderHandler(jsonReq('PUT', { order: { ...order('w3'), trackingNumber: 'RR123456785ES', status: 'delivered' } }, alice), 'w3');
+
+  process.env.TRACKING_WEBHOOK_SECRET = 'shh';
+  try {
+    const number = 'RR123456785ES';
+    for (const body of [
+      { event: 'TRACKING_STOPPED', data: { number, carrier: 9021, param: null, tag: '' } },
+      { event: 'TRACKING_UPDATED', data: { number, track_info: { latest_status: { status: 'NotFound' } } } },
+    ]) {
+      const res = await h.seventeenWebhookHandler(new Request('http://localhost/api/webhooks/17track?key=shh', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }));
+      assert.equal(res.status, 200);
+      const list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+      assert.equal(list.find((o: any) => o.id === 'w3').status, 'delivered');
+    }
+  } finally {
+    delete process.env.TRACKING_WEBHOOK_SECRET;
+  }
 });
 
 test('accounts service down → 503, not a crash', async () => {

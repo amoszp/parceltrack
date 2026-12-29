@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Order, OrderStatus, StatusEvent } from '../../types/index.ts';
+import { normalizeTracking } from '../utils/validation.ts';
 
 /** Thrown for a request that can't be applied (bad shape, unknown id, ...). */
 export class OpError extends Error {}
@@ -121,6 +122,20 @@ export class Store {
   remove(userId: number, id: unknown): boolean {
     const result = this.db.prepare('DELETE FROM orders WHERE user_id = ? AND id = ?').run(userId, cleanId(id));
     return Number(result.changes) > 0;
+  }
+
+  /**
+   * Finds one order by its tracking number across every user. Used by the
+   * tracking-provider webhook, which has no session to scope a user id.
+   */
+  findByTrackingNumber(trackingNumber: string): { userId: number; order: Order } | null {
+    const norm = normalizeTracking(trackingNumber);
+    const rows = this.db.prepare('SELECT user_id, data FROM orders').all() as { user_id: number; data: string }[];
+    for (const r of rows) {
+      const order = JSON.parse(r.data) as Order;
+      if (normalizeTracking(order.trackingNumber) === norm) return { userId: r.user_id, order };
+    }
+    return null;
   }
 
   /** Copies orders kept in a browser into an account that has none yet. */

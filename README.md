@@ -102,10 +102,28 @@ TRACKING_PROVIDER=17track        # or aftership (default)
 TRACKING_API_KEY=your_key
 ```
 
-- **17TRACK** (`17track`): the number is registered once (one quota) and then read with `gettrackinfo`.
+- **17TRACK** (`17track`): the number is registered once (one quota) and then read with `gettrackinfo`. Registration happens the first time a tracking number is looked up (adding an order calls `/api/track`); after that, 17TRACK keeps the number updated for the life of the shipment at no extra quota cost.
 - **AfterShip** (`aftership`): creates a tracking and maps its checkpoints.
 
 `lib/tracking/api.ts` is the single place to add another provider. It must return `live: true` with a status, an optional `estimatedDeliveryDate` (`YYYY-MM-DD`) and events.
+
+### 17TRACK push updates (optional)
+
+Instead of only refreshing status when you manually look a number up, 17TRACK can push status changes to a webhook as they happen:
+
+```env
+TRACKING_WEBHOOK_SECRET=some_secret_you_make_up
+```
+
+Then, in 17TRACK's own dashboard, set the push/webhook URL to:
+
+```
+https://<your-host>/api/webhooks/17track?key=some_secret_you_make_up
+```
+
+`app/api/webhooks/17track/route.ts` → `seventeenWebhookHandler` (`lib/server/handlers.ts`) checks the `key` query parameter against `TRACKING_WEBHOOK_SECRET`, maps the push payload the same way `/api/track` does, finds the matching order by tracking number (across every account, since the push carries no session) and updates its status. Without `TRACKING_WEBHOOK_SECRET` set, the route answers 404 and nothing is pushed — the app keeps relying on the manual lookup only.
+
+The app itself never polls or gets pushed to: it simply shows whatever status is on the server next time it's opened (it already reloads on `visibilitychange`), with a toast if the status changed since it was last seen — the same toast a manual status change already shows.
 
 ---
 
