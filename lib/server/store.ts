@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Order, OrderStatus, StatusEvent } from '../../types/index.ts';
 import { normalizeTracking } from '../utils/validation.ts';
+import { createPush, type Push } from './push.ts';
 
 /** Thrown for a request that can't be applied (bad shape, unknown id, ...). */
 export class OpError extends Error {}
@@ -77,6 +78,8 @@ export function cleanOrder(raw: any): Order {
  */
 export class Store {
   private db: DatabaseSync;
+  /** The users' devices, and sending to them. */
+  readonly push: Push;
 
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -92,6 +95,7 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS orders_user ON orders(user_id, created_at);
     `);
+    this.push = createPush(this.db);
   }
 
   list(userId: number): Order[] {
@@ -99,6 +103,11 @@ export class Store {
       .prepare('SELECT data FROM orders WHERE user_id = ? ORDER BY created_at DESC')
       .all(userId) as { data: string }[];
     return rows.map((r) => JSON.parse(r.data) as Order);
+  }
+
+  get(userId: number, id: string): Order | null {
+    const row = this.db.prepare('SELECT data FROM orders WHERE user_id = ? AND id = ?').get(userId, id) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as Order) : null;
   }
 
   count(userId: number): number {

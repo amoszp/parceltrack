@@ -5,7 +5,7 @@ const APP_NAME = 'parceltrack';
 export const SESSION_COOKIE = 'parceltrack_session';
 const SESSION_MAX_AGE_SECONDS = 180 * 86_400;
 
-const accountsUrl = () => process.env.ACCOUNTS_URL ?? 'http://accounts:4600';
+const accountsUrl = () => process.env.ACCOUNTS_URL ?? '';
 const serviceToken = () => process.env.ACCOUNTS_SERVICE_TOKEN ?? '';
 const cookieSecure = () => (process.env.COOKIE_SECURE ?? 'true') !== 'false';
 

@@ -4,7 +4,7 @@ services:
     container_name: parceltrack
     restart: unless-stopped
     ports:
-      - "1109:3000"
+      - "${PARCELTRACK_PORT:?set PARCELTRACK_PORT in .env}:3000"
     env_file:
       - ./.env
     volumes:

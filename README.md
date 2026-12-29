@@ -102,7 +102,7 @@ TRACKING_PROVIDER=17track        # or aftership (default)
 TRACKING_API_KEY=your_key
 ```
 
-- **17TRACK** (`17track`): the number is registered once (one quota) and then read with `gettrackinfo`. Registration happens the first time a tracking number is looked up (adding an order calls `/api/track`); after that, 17TRACK keeps the number updated for the life of the shipment at no extra quota cost.
+- **17TRACK** (`17track`): the number is registered once (one quota) and then read with `gettrackinfo`. Registration happens the first time a tracking number is looked up or edited in later. If you pick a carrier it is passed on, otherwise 17TRACK detects it; after that, 17TRACK keeps the number updated for the life of the shipment at no extra quota cost.
 - **AfterShip** (`aftership`): creates a tracking and maps its checkpoints.
 
 `lib/tracking/api.ts` is the single place to add another provider. It must return `live: true` with a status, an optional `estimatedDeliveryDate` (`YYYY-MM-DD`) and events.
@@ -121,9 +121,13 @@ Then, in 17TRACK's own dashboard, set the push/webhook URL to:
 https://<your-host>/api/webhooks/17track?key=some_secret_you_make_up
 ```
 
-`app/api/webhooks/17track/route.ts` → `seventeenWebhookHandler` (`lib/server/handlers.ts`) checks the `key` query parameter against `TRACKING_WEBHOOK_SECRET`, maps the push payload the same way `/api/track` does, finds the matching order by tracking number (across every account, since the push carries no session) and updates its status. Without `TRACKING_WEBHOOK_SECRET` set, the route answers 404 and nothing is pushed — the app keeps relying on the manual lookup only.
+`app/api/webhooks/17track/route.ts` → `seventeenWebhookHandler` (`lib/server/handlers.ts`) checks the `key` query parameter against `TRACKING_WEBHOOK_SECRET`, maps the push payload the same way `/api/track` does, finds the matching order by tracking number (across every account, since the push carries no session), updates it and notifies its owner. An update that brings nothing new, or no status at all, changes nothing. Without `TRACKING_WEBHOOK_SECRET` set, the route answers 404 and nothing is pushed — the app keeps relying on the manual lookup only.
 
-The app itself never polls or gets pushed to: it simply shows whatever status is on the server next time it's opened (it already reloads on `visibilitychange`), with a toast if the status changed since it was last seen — the same toast a manual status change already shows.
+The app never polls: it reloads whenever it comes back to the foreground.
+
+### Notifications
+
+Each device turns them on in the account panel. Every change the provider reports (a new movement, a status, a delivery date) arrives as one Web Push notification, with the app closed too, and a tap opens that package. There is nothing to configure: the signing key is created on first use and kept in the database, and messages are encrypted for each device. `PUSH_CONTACT` (optional, `mailto:you@example.com`) sets the contact the push services ask for. On iPhone the app has to be added to the Home Screen first.
 
 ---
 
@@ -147,6 +151,6 @@ mkdir -p data
 docker compose pull && docker compose up -d
 ```
 
-`docker-compose.yml` publishes the app on host port 1109, keeps the database in `./data`, and joins the external `accounts` Docker network where the accounts service runs.
+`docker-compose.yml` publishes the app on the host port set in `PARCELTRACK_PORT`, keeps the database in `./data`, and joins the external `accounts` Docker network where the accounts service runs.
 
 Open the site in Safari (iOS) or Chrome (Android) and use **Add to Home Screen** for the standalone app.

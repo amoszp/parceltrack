@@ -1,9 +1,10 @@
 'use client';
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, SearchX } from 'lucide-react';
 import { useOrdersStore } from '@/lib/store/orders';
 import { useSession } from '@/lib/store/useSession';
+import { registerPushWorker } from '@/lib/push';
 import { Login, Offline } from '@/components/auth/Login';
 import { AccountSheet } from '@/components/auth/AccountSheet';
 import { Header } from '@/components/layout/Header';
@@ -47,7 +48,7 @@ function matchesFilter(o: Order, f: StatusFilter): boolean {
 export default function HomePage() {
   const session = useSession();
   const hydrated = session.phase === 'ready';
-  const { orders, suggested, statusFilter, searchQuery, setSearchQuery, start, signOut } = useOrdersStore();
+  const { orders, suggested, statusFilter, searchQuery, setSearchQuery, start, signOut, reload } = useOrdersStore();
   const [accountOpen, setAccountOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>('list');
   const [addOpen, setAddOpen] = useState(false);
@@ -104,6 +105,34 @@ export default function HomePage() {
 
   const selected = selectedId ? orders.find(o => o.id === selectedId) ?? null : null;
   const closeSelected = useCallback(() => setSelectedId(null), []);
+
+  // A tapped notification opens its package: from the address when the app was
+  // closed, by message when it was already open.
+  useEffect(() => {
+    if (!hydrated) return;
+    registerPushWorker();
+    const openFrom = (url: string) => {
+      const id = new URL(url, location.origin).searchParams.get('order');
+      if (!id) return;
+      const o = useOrdersStore.getState().orders.find(x => x.id === id);
+      if (o) setActiveTab(isHistory(o) ? 'history' : 'list');
+      setAccountOpen(false);
+      setAddOpen(false);
+      setSelectedId(id);
+    };
+    if (new URLSearchParams(location.search).has('order')) {
+      openFrom(location.href);
+      history.replaceState(null, '', '/');
+    }
+    if (!('serviceWorker' in navigator)) return;
+    const onMessage = (e: MessageEvent) => {
+      if (typeof e.data?.open !== 'string') return;
+      reload();
+      openFrom(e.data.open);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [hydrated, reload]);
 
   const subtitle = inHistory
     ? `${historyOrders.length} delivered or archived`

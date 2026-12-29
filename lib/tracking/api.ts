@@ -8,6 +8,7 @@
  *   aftership — https://www.aftership.com/docs/tracking/3.x/quickstart (default)
  */
 import type { OrderStatus } from '@/types';
+import { seventeenCarrierCode } from './carriers.ts';
 
 export interface TrackingEvent {
   timestamp: string;
@@ -132,10 +133,24 @@ async function seventeenCall(path: string, key: string, body: unknown): Promise<
   return res.json();
 }
 
-async function lookupSeventeen(trackingNumber: string, key: string): Promise<TrackingResult> {
-  // Registering spends one quota per new number; an already-registered number
-  // comes back in `rejected`, which is fine. Reading it afterwards is free.
-  await seventeenCall('/register', key, [{ number: trackingNumber }]);
+/**
+ * Has 17TRACK follow a number, with the right carrier when its code is known.
+ * Registering spends one quota per new number; an already-registered one comes
+ * back in `rejected`, which is fine. Changing the carrier goes first because
+ * it is free, and registering the number again under another one is not.
+ */
+async function followSeventeen(number: string, key: string, carrier?: number): Promise<void> {
+  if (carrier) {
+    const changed = await seventeenCall('/changecarrier', key, [{ number, carrier_new: carrier }]);
+    if (changed?.data?.accepted?.length) return;
+  }
+  const res = await seventeenCall('/register', key, [carrier ? { number, carrier } : { number }]);
+  if (res?.code !== 0) console.error('[track] 17TRACK refused the request, code', res?.code);
+}
+
+async function lookupSeventeen(trackingNumber: string, key: string, carrier?: number): Promise<TrackingResult> {
+  await followSeventeen(trackingNumber, key, carrier);
+  // Reading a registered number is free.
   const data = await seventeenCall('/gettrackinfo', key, [{ number: trackingNumber }]);
   const item = data?.data?.accepted?.find((a: any) => a?.number === trackingNumber) ?? data?.data?.accepted?.[0];
   if (!item) return { live: false, trackingNumber, events: [] };
@@ -144,11 +159,31 @@ async function lookupSeventeen(trackingNumber: string, key: string): Promise<Tra
 
 // ─── Entry point ───────────────────────────────────────────────────────────
 
-export async function lookupTracking(trackingNumber: string): Promise<TrackingResult> {
+const usesSeventeen = () => (process.env.TRACKING_PROVIDER ?? 'aftership').toLowerCase() === '17track';
+
+/** `carrier` is the user's own choice, never a guess: a wrong one finds nothing. */
+export async function lookupTracking(trackingNumber: string, carrier = ''): Promise<TrackingResult> {
   const key = process.env.TRACKING_API_KEY ?? '';
   if (!key) return { live: false, trackingNumber, events: [] };
-  const provider = (process.env.TRACKING_PROVIDER ?? 'aftership').toLowerCase();
-  return provider === '17track'
-    ? lookupSeventeen(trackingNumber, key)
+  return usesSeventeen()
+    ? lookupSeventeen(trackingNumber, key, seventeenCarrierCode(carrier))
     : lookupAfterShip(trackingNumber, key);
+}
+
+/**
+ * After an edit: a new number has to be followed too, and a corrected carrier
+ * passed on. What it finds arrives later through the webhook.
+ */
+export async function followEdited(
+  before: { trackingNumber: string; carrier: string },
+  after: { trackingNumber: string; carrier: string },
+  guessed?: string
+): Promise<void> {
+  const key = process.env.TRACKING_API_KEY ?? '';
+  if (!key || !usesSeventeen()) return;
+  const renumbered = before.trackingNumber !== after.trackingNumber;
+  const code = after.carrier === guessed ? undefined : seventeenCarrierCode(after.carrier);
+  if (!renumbered && (!code || before.carrier === after.carrier)) return;
+  if (!/\d{5}/.test(after.trackingNumber)) return; // a placeholder, not worth a quota
+  await followSeventeen(after.trackingNumber, key, code);
 }

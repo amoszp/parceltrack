@@ -27,12 +27,12 @@ interface LiveResult {
 }
 
 /** Ask the server for live status; quietly gives up if there's no provider or no network. */
-async function fetchLive(trackingNumber: string): Promise<LiveResult | null> {
+async function fetchLive(trackingNumber: string, carrier: string): Promise<LiveResult | null> {
   try {
     const res = await fetch('/api/track', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trackingNumber, force: true }),
+      body: JSON.stringify({ trackingNumber, carrier, force: true }),
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
@@ -70,7 +70,7 @@ export function AddOrderModal({ open, onClose, initialTracking = '', onOpenExist
   const submit = async () => {
     if (!result || !canSubmit) return;
     setLoading(true);
-    const live = await fetchLive(result.normalized);
+    const live = await fetchLive(result.normalized, carrier.trim());
     const now = new Date().toISOString();
     const status: OrderStatus = live?.status ?? 'processed';
     const statusHistory: StatusEvent[] = (live?.events ?? []).map(e => ({ ...e, status }));

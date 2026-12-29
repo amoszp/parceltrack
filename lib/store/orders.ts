@@ -3,6 +3,7 @@ import { Order, OrderStatus, SuggestedOrder, StatusFilter } from '@/types';
 import { STATUS_CONFIG, STATUS_PROGRESS } from '@/lib/utils/status';
 import { normalizeTracking, validateTracking } from '@/lib/utils/validation';
 import { api, ApiError } from '@/lib/api';
+import { forgetPush } from '@/lib/push';
 
 export interface Toast {
   id: number;
@@ -182,6 +183,7 @@ export const useOrdersStore = create<OrdersState>()((set, get) => {
 
     signOut: async () => {
       try {
+        await forgetPush().catch(() => {});
         await api.post('/api/auth/logout');
       } catch {
         // Offline: the cookie stays, but this screen still signs out.

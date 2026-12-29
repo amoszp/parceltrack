@@ -8,8 +8,10 @@ import {
 } from './accounts.ts';
 import { OpError, getStore } from './store.ts';
 import { validateTracking } from '../utils/validation.ts';
-import { lookupTracking, mapSeventeenTrack } from '../tracking/api.ts';
-import { STATUS_PROGRESS } from '../utils/status.ts';
+import { followEdited, lookupTracking, mapSeventeenTrack } from '../tracking/api.ts';
+import { STATUS_CONFIG, STATUS_PROGRESS } from '../utils/status.ts';
+import { shortDate } from '../utils/dates.ts';
+import type { Order } from '../../types/index.ts';
 
 const MAX_BODY = 1_000_000;
 
@@ -132,7 +134,13 @@ export const putOrderHandler = (req: Request, id: string) =>
     const order = body?.order;
     if (!order || order.id !== id) return error(400, 'order id mismatch');
     const store = getStore();
-    store.put(user.id, order);
+    const before = store.get(user.id, id);
+    const saved = store.put(user.id, order);
+    if (before) {
+      const v = validateTracking(saved.trackingNumber);
+      const guessed = v.candidates ? v.carrier : undefined; // digits only: the app's guess, not a choice
+      followEdited(before, saved, guessed).catch((err) => console.error('[track]', String(err)));
+    }
     return json({ orders: store.list(user.id) });
   });
 
@@ -159,7 +167,7 @@ export const trackHandler = (req: Request) =>
   handle(async () => {
     // Signed-in only: a live lookup spends the provider's quota.
     await requireUser(req);
-    const { trackingNumber, force } = await readJson(req);
+    const { trackingNumber, force, carrier } = await readJson(req);
     if (typeof trackingNumber !== 'string' || !trackingNumber.trim()) return error(400, 'Tracking number required');
 
     const validation = validateTracking(trackingNumber);
@@ -171,13 +179,82 @@ export const trackHandler = (req: Request) =>
       );
     }
     try {
-      const result = await lookupTracking(validation.normalized);
+      const result = await lookupTracking(validation.normalized, typeof carrier === 'string' ? carrier : '');
       return json({ ...result, detectedCarrier: validation.carrier ?? result.carrier });
     } catch (err) {
       console.error('[track]', err);
       return error(502, 'Failed to look up tracking number');
     }
   });
+
+// ---------- notifications ----------
+
+const pushState = (userId: number, endpoint: unknown) => {
+  const { push } = getStore();
+  return { key: push.publicKey(), on: push.knows(userId, endpoint) };
+};
+
+/** What the switch shows: whether this very device gets them. */
+export const pushStateHandler = (req: Request) =>
+  handle(async () => {
+    const user = await requireUser(req);
+    return json(pushState(user.id, (await readJson(req))?.endpoint));
+  });
+
+/** On only once this device has really accepted a first one. */
+export const pushOnHandler = (req: Request) =>
+  handle(async () => {
+    const user = await requireUser(req);
+    const sub = (await readJson(req))?.sub;
+    const { push } = getStore();
+    if (!push.add(user.id, sub)) return error(400, 'invalid subscription');
+    const first = { title: 'Notifications are on', body: 'Package changes will arrive here.', tag: 'setup', url: '/' };
+    if (!(await push.send(user.id, first, sub.endpoint))) {
+      push.forget(user.id, sub.endpoint);
+      return error(502, 'not delivered');
+    }
+    return json(pushState(user.id, sub.endpoint));
+  });
+
+/** Off, and signing out: this device is forgotten. */
+export const pushOffHandler = (req: Request) =>
+  handle(async () => {
+    const user = await requireUser(req);
+    const endpoint = (await readJson(req))?.endpoint;
+    getStore().push.forget(user.id, endpoint);
+    return json(pushState(user.id, endpoint));
+  });
+
+type ProviderEvent = { timestamp: string; location: string; description: string };
+
+/** The same event, whether it comes from the provider or was stored (trimmed). */
+const eventKey = (e: ProviderEvent) => `${Date.parse(e.timestamp) || e.timestamp.trim()}|${e.description.trim().slice(0, 500)}`;
+
+/** The newest event the order doesn't have yet. */
+function newestUnseen(order: Order, events: ProviderEvent[]): ProviderEvent | undefined {
+  const seen = new Set(order.statusHistory.map(eventKey));
+  const time = (e: ProviderEvent) => Date.parse(e.timestamp) || 0;
+  return events.filter((e) => !seen.has(eventKey(e))).reduce<ProviderEvent | undefined>((a, e) => (!a || time(e) > time(a) ? e : a), undefined);
+}
+
+/** One notification with everything a single update changed. */
+function changeNotice(before: Order, after: Order, event?: ProviderEvent) {
+  const what = event && [event.description.trim().slice(0, 300), event.location.trim().slice(0, 100)].filter(Boolean).join(', ');
+  const label = before.status !== after.status ? STATUS_CONFIG[after.status].label : '';
+  const parts = [
+    label && !what?.toLowerCase().startsWith(label.toLowerCase()) ? label : '',
+    what,
+    after.estimatedDeliveryDate && after.estimatedDeliveryDate !== before.estimatedDeliveryDate && after.status !== 'delivered'
+      ? `Expected ${shortDate(after.estimatedDeliveryDate)}`
+      : '',
+  ];
+  return {
+    title: after.name,
+    body: parts.filter(Boolean).join(' · '),
+    tag: `order-${after.id}`,
+    url: `/?order=${encodeURIComponent(after.id)}`,
+  };
+}
 
 // ---------- tracking webhook ----------
 
@@ -223,18 +300,22 @@ export const seventeenWebhookHandler = (req: Request) =>
     if (!found) return json({ ok: true });
     const { userId, order } = found;
     const etaChanged = !!result.estimatedDeliveryDate && result.estimatedDeliveryDate !== order.estimatedDeliveryDate;
-    if (order.status === result.status && !etaChanged) return json({ ok: true });
+    result.events = result.events.slice(0, 200); // as many as an order keeps
+    const event = newestUnseen(order, result.events);
+    if (order.status === result.status && !etaChanged && !event) return json({ ok: true });
     const now = new Date().toISOString();
-    store.put(userId, {
+    const saved = store.put(userId, {
       ...order,
       status: result.status,
       progress: STATUS_PROGRESS[result.status],
       estimatedDeliveryDate: result.estimatedDeliveryDate ?? order.estimatedDeliveryDate,
       lastUpdate: result.lastUpdate ?? now,
-      deliveredAt: result.status === 'delivered' ? now : order.deliveredAt,
+      deliveredAt: result.status === 'delivered' && (order.status !== 'delivered' || !order.deliveredAt) ? now : order.deliveredAt,
       statusHistory: result.events.length
         ? result.events.map((e) => ({ ...e, status: result.status }))
         : order.statusHistory,
     });
+    // Not awaited: 17TRACK only needs to know that the update was taken.
+    store.push.send(userId, changeNotice(order, saved, event)).catch((err) => console.error('[push]', String(err)));
     return json({ ok: true });
   });
