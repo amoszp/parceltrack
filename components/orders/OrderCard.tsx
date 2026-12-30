@@ -30,6 +30,7 @@ export function OrderCard({ order, index, onOpen }: Props) {
   const cfg = STATUS_CONFIG[order.status];
   const eta = etaInfo(order);
   const meta = [order.platform, order.carrier].filter(v => v && v !== 'Unknown').join(' · ');
+  const metaLine = [meta, order.statusDetail].filter(Boolean).join(' · ');
 
   const copy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -50,7 +51,7 @@ export function OrderCard({ order, index, onOpen }: Props) {
       <div
         role="button"
         tabIndex={0}
-        aria-label={`${order.name}, ${cfg.label}, ${eta.label}`}
+        aria-label={[order.name, cfg.label, order.statusDetail, eta.label].filter(Boolean).join(', ')}
         onClick={() => onOpen(order.id)}
         onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(order.id); } }}
         className="card card-interactive p-4 cursor-pointer select-none"
@@ -66,7 +67,7 @@ export function OrderCard({ order, index, onOpen }: Props) {
               </p>
             </div>
             <div className="flex items-center justify-between gap-3 mt-0.5">
-              <p className="text-[13px] truncate" style={{ color: 'var(--text-secondary)' }}>{meta || 'No store or carrier yet'}</p>
+              <p className="text-[13px] truncate" style={{ color: 'var(--text-secondary)' }}>{metaLine || 'No store or carrier yet'}</p>
               <StatusPicker status={order.status} onChange={(st) => setStatus(order.id, st)} onOpenChange={setPickerOpen} />
             </div>
           </div>
@@ -79,7 +80,7 @@ export function OrderCard({ order, index, onOpen }: Props) {
             type="button"
             onClick={copy}
             className="icon-btn"
-            style={{ width: 36, height: 36, color: copied ? 'var(--color-success)' : undefined }}
+            style={{ color: copied ? 'var(--color-success)' : undefined }}
             aria-label={copied ? 'Copied' : 'Copy tracking number'}
           >
             {copied ? <Check size={15} /> : <Copy size={15} />}
@@ -90,7 +91,6 @@ export function OrderCard({ order, index, onOpen }: Props) {
             rel="noopener noreferrer"
             onClick={e => e.stopPropagation()}
             className="icon-btn"
-            style={{ width: 36, height: 36 }}
             aria-label={`Open on ${order.carrier === 'Unknown' ? 'tracking site' : order.carrier}`}
           >
             <ExternalLink size={15} />

@@ -237,12 +237,23 @@ function newestUnseen(order: Order, events: ProviderEvent[]): ProviderEvent | un
   return events.filter((e) => !seen.has(eventKey(e))).reduce<ProviderEvent | undefined>((a, e) => (!a || time(e) > time(a) ? e : a), undefined);
 }
 
-/** One notification with everything a single update changed. */
+/**
+ * One notification with everything a single update changed. The carrier's own
+ * event text is noisy and long, so it only appears when there's nothing
+ * shorter to say; a changed status or status detail (e.g. "In customs")
+ * replaces it instead of stacking alongside it.
+ */
 function changeNotice(before: Order, after: Order, event?: ProviderEvent) {
-  const what = event && [event.description.trim().slice(0, 300), event.location.trim().slice(0, 100)].filter(Boolean).join(', ');
   const label = before.status !== after.status ? STATUS_CONFIG[after.status].label : '';
+  const detail = after.statusDetail && after.statusDetail !== before.statusDetail && after.statusDetail !== label
+    ? after.statusDetail
+    : '';
+  const what = !detail && event
+    ? [event.description.trim().slice(0, 140), event.location.trim().slice(0, 60)].filter(Boolean).join(', ')
+    : '';
   const parts = [
     label && !what?.toLowerCase().startsWith(label.toLowerCase()) ? label : '',
+    detail,
     what,
     after.estimatedDeliveryDate && after.estimatedDeliveryDate !== before.estimatedDeliveryDate && after.status !== 'delivered'
       ? `Expected ${shortDate(after.estimatedDeliveryDate)}`
@@ -300,15 +311,17 @@ export const seventeenWebhookHandler = (req: Request) =>
     if (!found) return json({ ok: true });
     const { userId, order } = found;
     const etaChanged = !!result.estimatedDeliveryDate && result.estimatedDeliveryDate !== order.estimatedDeliveryDate;
+    const detailChanged = result.statusDetail !== order.statusDetail;
     result.events = result.events.slice(0, 200); // as many as an order keeps
     const event = newestUnseen(order, result.events);
-    if (order.status === result.status && !etaChanged && !event) return json({ ok: true });
+    if (order.status === result.status && !etaChanged && !detailChanged && !event) return json({ ok: true });
     const now = new Date().toISOString();
     const saved = store.put(userId, {
       ...order,
       status: result.status,
       progress: STATUS_PROGRESS[result.status],
       estimatedDeliveryDate: result.estimatedDeliveryDate ?? order.estimatedDeliveryDate,
+      statusDetail: result.statusDetail,
       lastUpdate: result.lastUpdate ?? now,
       deliveredAt: result.status === 'delivered' && (order.status !== 'delivered' || !order.deliveredAt) ? now : order.deliveredAt,
       statusHistory: result.events.length

@@ -22,6 +22,7 @@ export interface Order {
   progress: number;
   estimatedDelivery?: string;       // legacy display string; new orders use estimatedDeliveryDate
   estimatedDeliveryDate?: string;   // YYYY-MM-DD (local date)
+  statusDetail?: string;            // short extra detail under the main status, e.g. "In customs"
   lastUpdate: string;               // ISO timestamp (older orders may hold a display string)
   statusHistory: StatusEvent[];
   createdAt: string;

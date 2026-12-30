@@ -22,6 +22,7 @@ export interface TrackingResult {
   carrier?: string;
   status?: OrderStatus;
   estimatedDeliveryDate?: string;   // YYYY-MM-DD
+  statusDetail?: string;             // short extra detail under the main status, e.g. "In customs"
   lastUpdate?: string;
   events: TrackingEvent[];
 }
@@ -101,6 +102,39 @@ export function mapSeventeenStatus(status: string): OrderStatus {
   }
 }
 
+/**
+ * Map 17TRACK latest_status.sub_status → a short extra detail under the main
+ * status. Only the sub-statuses worth calling out get a label; the rest (the
+ * "_Other" ones, and anything that would just repeat the main status) return
+ * nothing so nothing redundant shows up.
+ * Ref: https://api.17track.net/en/doc (sub-status list)
+ */
+export function mapSeventeenSubStatus(subStatus: string | undefined): string | undefined {
+  switch (subStatus) {
+    case 'InTransit_CustomsProcessing':         return 'In customs';
+    case 'InTransit_CustomsReleased':           return 'Customs cleared';
+    case 'InTransit_CustomsRequiringInformation': return 'Customs needs info';
+    case 'InTransit_PickedUp':                  return 'Picked up';
+    case 'InTransit_Departure':                 return 'Left facility';
+    case 'InTransit_Arrival':                   return 'At facility';
+    case 'DeliveryFailure_NoBody':               return 'No one home';
+    case 'DeliveryFailure_Security':             return 'Security hold';
+    case 'DeliveryFailure_Rejected':             return 'Refused';
+    case 'DeliveryFailure_InvalidAddress':       return 'Bad address';
+    case 'Exception_Returning':                  return 'Returning to sender';
+    case 'Exception_Returned':                   return 'Returned to sender';
+    case 'Exception_NoBody':                     return 'No one home';
+    case 'Exception_Security':                   return 'Security hold';
+    case 'Exception_Damage':                     return 'Damaged';
+    case 'Exception_Rejected':                    return 'Refused';
+    case 'Exception_Delayed':                     return 'Delayed';
+    case 'Exception_Lost':                        return 'Lost';
+    case 'Exception_Destroyed':                   return 'Destroyed';
+    case 'Exception_Cancel':                      return 'Cancelled';
+    default:                                      return undefined;
+  }
+}
+
 /** Maps one `data.accepted[]` entry of /gettrackinfo. */
 export function mapSeventeenTrack(trackingNumber: string, item: any): TrackingResult {
   const info = item?.track_info ?? {};
@@ -117,6 +151,7 @@ export function mapSeventeenTrack(trackingNumber: string, item: any): TrackingRe
     carrier: provider?.provider?.name,
     status: mapSeventeenStatus(info?.latest_status?.status ?? 'NotFound'),
     estimatedDeliveryDate: isoDate(eta?.to) ?? isoDate(eta?.from),
+    statusDetail: mapSeventeenSubStatus(info?.latest_status?.sub_status),
     lastUpdate: info?.latest_event?.time_iso ?? info?.latest_event?.time_utc,
     events,
   };

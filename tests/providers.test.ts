@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  mapSeventeenTrack, mapSeventeenStatus, mapAfterShip, mapAfterShipStatus, lookupTracking,
+  mapSeventeenTrack, mapSeventeenStatus, mapSeventeenSubStatus, mapAfterShip, mapAfterShipStatus, lookupTracking,
 } from '../lib/tracking/api.ts';
 
 // Shaped after the field paths in 17TRACK's v2.4 docs (data.accepted[].track_info).
@@ -45,9 +45,27 @@ test('17TRACK track_info → TrackingResult', () => {
   assert.equal(r.carrier, 'Correos Spain');
   assert.equal(r.status, 'in_transit');
   assert.equal(r.estimatedDeliveryDate, '2026-10-29');
+  assert.equal(r.statusDetail, undefined); // sub_status is 'InTransit_Other': nothing extra to say
   assert.equal(r.lastUpdate, '2026-10-26T18:20:00+01:00');
   assert.equal(r.events.length, 2);
   assert.deepEqual(r.events[1], { timestamp: '2026-10-25T09:00:00+01:00', location: '', description: 'Admitido' });
+});
+
+test('17TRACK sub-statuses: customs gets a label, "_Other" and unknown stay silent', () => {
+  assert.equal(mapSeventeenSubStatus('InTransit_CustomsProcessing'), 'In customs');
+  assert.equal(mapSeventeenSubStatus('InTransit_CustomsReleased'), 'Customs cleared');
+  assert.equal(mapSeventeenSubStatus('InTransit_CustomsRequiringInformation'), 'Customs needs info');
+  assert.equal(mapSeventeenSubStatus('Exception_Lost'), 'Lost');
+  assert.equal(mapSeventeenSubStatus('InTransit_Other'), undefined);
+  assert.equal(mapSeventeenSubStatus(undefined), undefined);
+});
+
+test('a customs sub-status rides along on the main InTransit status', () => {
+  const r = mapSeventeenTrack('RR123456785ES', {
+    track_info: { ...SEVENTEEN_ITEM.track_info, latest_status: { status: 'InTransit', sub_status: 'InTransit_CustomsProcessing' } },
+  });
+  assert.equal(r.status, 'in_transit');
+  assert.equal(r.statusDetail, 'In customs');
 });
 
 test('17TRACK with no events or ETA still maps', () => {

@@ -339,6 +339,42 @@ test('webhook: an ETA-only revision updates the order even when the status stays
   }
 });
 
+test('webhook: a customs sub-status update lands even when the main status stays "in_transit"', async () => {
+  const h = await handlers();
+  const alice = await signIn('alice', 'pass1');
+  await h.putOrderHandler(jsonReq('PUT', { order: { ...order('w4'), status: 'in_transit' } }, alice), 'w4');
+
+  process.env.TRACKING_WEBHOOK_SECRET = 'shh';
+  try {
+    const push = (subStatus: string) =>
+      h.seventeenWebhookHandler(new Request('http://localhost/api/webhooks/17track?key=shh', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+          event: 'TRACKING_UPDATED',
+          data: {
+            number: order('w4').trackingNumber,
+            track_info: {
+              latest_status: { status: 'InTransit', sub_status: subStatus },
+              tracking: { providers: [{ provider: { name: 'Correos Spain' }, events: [] }] },
+            },
+          },
+        }),
+      }));
+
+    assert.equal((await push('InTransit_CustomsProcessing')).status, 200);
+    let list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+    let updated = list.find((o: any) => o.id === 'w4');
+    assert.equal(updated.status, 'in_transit');
+    assert.equal(updated.statusDetail, 'In customs');
+
+    assert.equal((await push('InTransit_CustomsReleased')).status, 200);
+    list = (await (await h.listOrdersHandler(jsonReq('GET', undefined, alice))).json()).orders;
+    updated = list.find((o: any) => o.id === 'w4');
+    assert.equal(updated.statusDetail, 'Customs cleared');
+  } finally {
+    delete process.env.TRACKING_WEBHOOK_SECRET;
+  }
+});
+
 test('webhook: a push without a real status never changes the order', async () => {
   const h = await handlers();
   const alice = await signIn('alice', 'pass1');

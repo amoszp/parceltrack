@@ -37,7 +37,7 @@ export function FilterTabs({ counts }: { counts: Record<StatusFilter, number> })
             aria-selected={active}
             key={f.value}
             onClick={() => setStatusFilter(active && f.value !== 'all' ? 'all' : f.value)}
-            className="flex items-center gap-2 pl-3.5 pr-2.5 min-h-[36px] rounded-full text-[13px] font-semibold whitespace-nowrap flex-shrink-0"
+            className="flex items-center gap-2 pl-3.5 pr-2.5 min-h-[44px] rounded-full text-[13px] font-semibold whitespace-nowrap flex-shrink-0"
             style={{
               background: active ? t.bg : 'var(--bg-card)',
               border: `1px solid ${active ? t.border : 'var(--border)'}`,

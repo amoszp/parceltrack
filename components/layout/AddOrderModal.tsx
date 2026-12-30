@@ -23,6 +23,7 @@ interface LiveResult {
   carrier?: string;
   status?: OrderStatus;
   estimatedDeliveryDate?: string;
+  statusDetail?: string;
   events?: Array<{ timestamp: string; location: string; description: string }>;
 }
 
@@ -84,6 +85,7 @@ export function AddOrderModal({ open, onClose, initialTracking = '', onOpenExist
       status,
       progress: STATUS_PROGRESS[status],
       estimatedDeliveryDate: eta || live?.estimatedDeliveryDate,
+      statusDetail: live?.statusDetail,
       lastUpdate: now,
       statusHistory,
       createdAt: now,
@@ -105,7 +107,7 @@ export function AddOrderModal({ open, onClose, initialTracking = '', onOpenExist
       style={{ minHeight: 50 }}
     >
       {loading ? <Loader2 size={16} className="animate-spin" /> : mistyped ? <AlertTriangle size={16} /> : null}
-      {loading ? 'Adding…' : mistyped ? 'Add anyway' : 'Start tracking'}
+      {loading ? 'Adding' : mistyped ? 'Add anyway' : 'Start tracking'}
     </button>
   );
 

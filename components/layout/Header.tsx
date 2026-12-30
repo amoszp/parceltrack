@@ -25,8 +25,9 @@ export function Header({ title, subtitle, accountInitial, onAccount }: Props) {
         style={{ boxShadow: '0 4px 14px rgba(47,111,228,0.28)', outline: '1px solid rgba(255,255,255,0.08)', outlineOffset: -1 }}
       />
       <div className="min-w-0 flex-1">
-        <h1 className="font-bold text-[22px] leading-none tracking-tight" style={{ color: 'var(--text-primary)' }}>{title}</h1>
-        {subtitle && <p className="text-[13px] mt-1 tabular" style={{ color: 'var(--text-muted)' }}>{subtitle}</p>}
+        {/* The bottom nav's active tab already names the screen (D-232); this stays for screen readers only. */}
+        <h1 className="sr-only">{title}</h1>
+        {subtitle && <p className="text-[15px] font-semibold tabular" style={{ color: 'var(--text-primary)' }}>{subtitle}</p>}
       </div>
       {accountInitial && onAccount && (
         <button

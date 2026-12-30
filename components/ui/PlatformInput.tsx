@@ -107,7 +107,7 @@ export function PlatformInput({ value, onChange, id }: { value: string; onChange
       value={value}
       onChange={onChange}
       options={platforms}
-      placeholder="Amazon, Zara, AliExpress…"
+      placeholder="Amazon, Zara, AliExpress"
       icon={<Building2 size={16} />}
     />
   );

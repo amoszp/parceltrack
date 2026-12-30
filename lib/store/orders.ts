@@ -215,11 +215,12 @@ export const useOrdersStore = create<OrdersState>()((set, get) => {
         return next;
       }),
 
+    // No Undo here: reopening the picker and choosing the old status again is just as fast (D-261).
     setStatus: (id, status) => {
       const before = get().orders.find((o) => o.id === id);
       if (!before || before.status === status) return;
       get().updateOrder(id, { status });
-      get().showToast(`Status → ${STATUS_CONFIG[status].label}`, () => change(id, () => before));
+      get().showToast(`Status → ${STATUS_CONFIG[status].label}`);
     },
 
     archiveOrder: (id) => change(id, (o) => ({ ...o, isArchived: true, archivedAt: new Date().toISOString() })),

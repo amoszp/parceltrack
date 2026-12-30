@@ -118,7 +118,7 @@ export function Login({ onSignedIn }: { onSignedIn: () => void }) {
 
         <button type="submit" disabled={busy} className="btn btn-primary w-full mt-5" style={{ minHeight: 50 }}>
           {busy && <Loader2 size={16} className="animate-spin" />}
-          {busy ? 'One moment…' : signup ? 'Create account' : 'Sign in'}
+          {busy ? (signup ? 'Creating account' : 'Signing in') : signup ? 'Create account' : 'Sign in'}
         </button>
         <button
           type="button"

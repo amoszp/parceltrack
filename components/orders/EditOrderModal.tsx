@@ -176,6 +176,7 @@ export function EditOrderModal({ order, onClose }: Props) {
       subtitle={
         <span className="flex items-center gap-2 flex-wrap">
           <StatusBadge status={order.status} variant="full" />
+          {order.statusDetail && <span>{order.statusDetail}</span>}
           <span>Updated {relativeTime(order.lastUpdate)}</span>
         </span>
       }
@@ -253,7 +254,7 @@ export function EditOrderModal({ order, onClose }: Props) {
             <CalendarDays size={16} style={{ color: 'var(--text-muted)' }} aria-hidden />
             <input id="edit-eta" type="date" value={eta} onChange={e => setEta(e.target.value)} />
             {eta && (
-              <button type="button" onClick={() => setEta('')} className="icon-btn -mr-2" aria-label="Clear date" style={{ width: 36, height: 36 }}>
+              <button type="button" onClick={() => setEta('')} className="icon-btn -mr-2" aria-label="Clear date">
                 <X size={15} />
               </button>
             )}
@@ -299,7 +300,7 @@ export function EditOrderModal({ order, onClose }: Props) {
             style={{ minHeight: 84, color: 'var(--text-primary)', outline: 'none' }}
             value={notes}
             onChange={e => setNotes(e.target.value)}
-            placeholder="Customs hold, leave with neighbour…"
+            placeholder="Customs hold, leave with neighbour"
           />
         </div>
 

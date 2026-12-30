@@ -60,6 +60,7 @@ export function cleanOrder(raw: any): Order {
     progress: Number.isFinite(progress) ? Math.min(100, Math.max(0, Math.round(progress))) : 0,
     estimatedDelivery: optStr(raw?.estimatedDelivery, 40),
     estimatedDeliveryDate: optStr(raw?.estimatedDeliveryDate, 10),
+    statusDetail: optStr(raw?.statusDetail, 40),
     lastUpdate: str(raw?.lastUpdate, 40) || now,
     statusHistory: Array.isArray(raw?.statusHistory) ? raw.statusHistory.slice(0, MAX_EVENTS).map(cleanEvent) : [],
     createdAt: str(raw?.createdAt, 40) || now,
