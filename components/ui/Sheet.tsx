@@ -39,7 +39,12 @@ export function Sheet({ open, onRequestClose, title, subtitle, footer, banner, c
           <motion.div
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: { duration: 0.15 } }}
             className="absolute inset-0"
-            style={{ background: 'rgba(3,5,10,0.66)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)' }}
+            style={{
+              background: 'rgba(3,5,10,0.66)',
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              willChange: 'opacity',
+            }}
             onClick={onRequestClose}
             aria-hidden
           />
