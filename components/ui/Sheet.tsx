@@ -44,6 +44,8 @@ export function Sheet({ open, onRequestClose, title, subtitle, footer, banner, c
               backdropFilter: 'blur(6px)',
               WebkitBackdropFilter: 'blur(6px)',
               willChange: 'opacity',
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
             }}
             onClick={onRequestClose}
             aria-hidden
